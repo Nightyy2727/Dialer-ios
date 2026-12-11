@@ -1,0 +1,467 @@
+name: Build APK
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+      - name: Generate project files
+        run: |
+          mkdir -p app/src/main/java/com/example/iosdialer app/src/main/res/drawable
+          cat > settings.gradle <<'EOF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = 'iOSDialer'
+          include ':app'
+          EOF_FILE
+          cat > build.gradle <<'EOF_FILE'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF_FILE
+          cat > gradle.properties <<'EOF_FILE'
+          org.gradle.jvmargs=-Xmx2g
+          android.nonTransitiveRClass=true
+          EOF_FILE
+          cat > app/build.gradle <<'EOF_FILE'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'com.example.iosdialer'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.example.iosdialer'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+          }
+          EOF_FILE
+          cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <application
+                  android:label="Telefono"
+                  android:icon="@android:drawable/sym_action_call"
+                  android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:windowSoftInputMode="stateHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.DIAL" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                      </intent-filter>
+                      <intent-filter>
+                          <action android:name="android.intent.action.DIAL" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <data android:scheme="tel" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF_FILE
+          cat > app/src/main/res/drawable/ic_call.xml <<'EOF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp" android:height="24dp"
+              android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFF"
+                  android:pathData="M6.62,10.79c1.44,2.83 3.76,5.14 6.59,6.59l2.2,-2.2c0.27,-0.27 0.67,-0.36 1.02,-0.24 1.12,0.37 2.33,0.57 3.57,0.57 0.55,0 1,0.45 1,1V20c0,0.55 -0.45,1 -1,1 -9.39,0 -17,-7.61 -17,-17 0,-0.55 0.45,-1 1,-1h3.5c0.55,0 1,0.45 1,1 0,1.25 0.2,2.45 0.57,3.57 0.11,0.35 0.03,0.74 -0.25,1.02l-2.2,2.2z"/>
+          </vector>
+          EOF_FILE
+          cat > app/src/main/res/drawable/ic_backspace.xml <<'EOF_FILE'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp" android:height="24dp"
+              android:viewportWidth="24" android:viewportHeight="24">
+              <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+                  android:pathData="M22,3H7c-0.69,0 -1.23,0.35 -1.59,0.88L0,12l5.41,8.11c0.36,0.53 0.9,0.89 1.59,0.89h15c1.1,0 2,-0.9 2,-2V5c0,-1.1 -0.9,-2 -2,-2zM19,15.59L17.59,17 14,13.41 10.41,17 9,15.59 12.59,12 9,8.41 10.41,7 14,10.59 17.59,7 19,8.41 15.41,12z"/>
+          </vector>
+          EOF_FILE
+          cat > app/src/main/java/com/example/iosdialer/MainActivity.java <<'EOF_FILE'
+          package com.example.iosdialer;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.res.Configuration;
+          import android.graphics.*;
+          import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.provider.CallLog;
+          import android.provider.ContactsContract;
+          import android.text.TextUtils;
+          import android.util.TypedValue;
+          import android.view.Gravity;
+          import android.view.View;
+          import android.view.ViewGroup;
+          import android.widget.*;
+
+          public class MainActivity extends Activity {
+
+              private final StringBuilder number = new StringBuilder();
+              private TextView numberView, addView;
+              private ImageView delBtn;
+              private boolean night;
+              private float density;
+
+              private int BG, KEY, KEY_PRESSED, TEXT, GRAY, BLUE, GREEN, BAR;
+
+              int dp(float v) { return Math.round(v * density); }
+
+              @Override
+              protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  density = getResources().getDisplayMetrics().density;
+                  night = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                          == Configuration.UI_MODE_NIGHT_YES;
+
+                  BG = night ? Color.BLACK : Color.WHITE;
+                  KEY = night ? Color.parseColor("#333333") : Color.parseColor("#E6E6E6");
+                  KEY_PRESSED = night ? Color.parseColor("#7A7A7A") : Color.parseColor("#B0B0B0");
+                  TEXT = night ? Color.WHITE : Color.BLACK;
+                  GRAY = Color.parseColor("#8E8E93");
+                  BLUE = Color.parseColor("#007AFF");
+                  GREEN = Color.parseColor("#76D673");
+                  BAR = night ? Color.parseColor("#0D0D0D") : Color.parseColor("#F7F7F7");
+
+                  getWindow().setStatusBarColor(BG);
+                  getWindow().setNavigationBarColor(BAR);
+                  if (!night) {
+                      int f = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                      if (Build.VERSION.SDK_INT >= 26) f |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                      getWindow().getDecorView().setSystemUiVisibility(f);
+                  }
+
+                  int w = getResources().getDisplayMetrics().widthPixels;
+                  int d = Math.min((int) (w * 0.2f), dp(84));
+                  int gapH = (int) (w * 0.055f);
+                  int gapV = dp(14);
+
+                  LinearLayout root = new LinearLayout(this);
+                  root.setOrientation(LinearLayout.VERTICAL);
+                  root.setBackgroundColor(BG);
+                  root.setFitsSystemWindows(true);
+
+                  root.addView(spacer(0.6f));
+
+                  numberView = new TextView(this);
+                  numberView.setTextColor(TEXT);
+                  numberView.setGravity(Gravity.CENTER);
+                  numberView.setSingleLine(true);
+                  numberView.setEllipsize(TextUtils.TruncateAt.START);
+                  numberView.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+                  numberView.setPadding(dp(24), 0, dp(24), 0);
+                  root.addView(numberView, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+
+                  addView = new TextView(this);
+                  addView.setText("Add Number");
+                  addView.setTextColor(BLUE);
+                  addView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+                  addView.setGravity(Gravity.CENTER);
+                  addView.setOnClickListener(v -> addContact());
+                  root.addView(addView, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, dp(32)));
+
+                  root.addView(spacer(1f));
+
+                  String[][] keys = {
+                          {"1", ""}, {"2", "ABC"}, {"3", "DEF"},
+                          {"4", "GHI"}, {"5", "JKL"}, {"6", "MNO"},
+                          {"7", "PQRS"}, {"8", "TUV"}, {"9", "WXYZ"},
+                          {"*", ""}, {"0", "+"}, {"#", ""}};
+                  for (int r = 0; r < 4; r++) {
+                      LinearLayout row = new LinearLayout(this);
+                      row.setOrientation(LinearLayout.HORIZONTAL);
+                      row.setGravity(Gravity.CENTER);
+                      for (int c = 0; c < 3; c++) {
+                          final String digit = keys[r * 3 + c][0];
+                          String letters = keys[r * 3 + c][1];
+                          KeyView k = new KeyView(this, digit, letters, d);
+                          k.setOnClickListener(v -> { number.append(digit); update(); });
+                          if (digit.equals("0")) {
+                              k.setOnLongClickListener(v -> { number.append("+"); update(); return true; });
+                          }
+                          LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(d, d);
+                          lp.setMargins(gapH / 2, gapV / 2, gapH / 2, gapV / 2);
+                          row.addView(k, lp);
+                      }
+                      root.addView(row, new LinearLayout.LayoutParams(
+                              ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                  }
+
+                  LinearLayout callRow = new LinearLayout(this);
+                  callRow.setOrientation(LinearLayout.HORIZONTAL);
+                  callRow.setGravity(Gravity.CENTER);
+
+                  View left = new View(this);
+                  LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(d, d);
+                  l1.setMargins(gapH / 2, gapV / 2, gapH / 2, gapV / 2);
+                  callRow.addView(left, l1);
+
+                  ImageView call = new ImageView(this);
+                  GradientDrawable g = new GradientDrawable();
+                  g.setShape(GradientDrawable.OVAL);
+                  g.setColor(GREEN);
+                  call.setBackground(g);
+                  call.setImageResource(R.drawable.ic_call);
+                  call.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                  int pad = (int) (d * 0.26f);
+                  call.setPadding(pad, pad, pad, pad);
+                  call.setOnClickListener(v -> dial());
+                  LinearLayout.LayoutParams l2 = new LinearLayout.LayoutParams(d, d);
+                  l2.setMargins(gapH / 2, gapV / 2, gapH / 2, gapV / 2);
+                  callRow.addView(call, l2);
+
+                  delBtn = new ImageView(this);
+                  delBtn.setImageResource(R.drawable.ic_backspace);
+                  delBtn.setColorFilter(night ? Color.parseColor("#6E6E73") : Color.parseColor("#C7C7CC"));
+                  delBtn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+                  int dpad = (int) (d * 0.3f);
+                  delBtn.setPadding(dpad, dpad, dpad, dpad);
+                  delBtn.setOnClickListener(v -> {
+                      if (number.length() > 0) number.deleteCharAt(number.length() - 1);
+                      update();
+                  });
+                  delBtn.setOnLongClickListener(v -> { number.setLength(0); update(); return true; });
+                  LinearLayout.LayoutParams l3 = new LinearLayout.LayoutParams(d, d);
+                  l3.setMargins(gapH / 2, gapV / 2, gapH / 2, gapV / 2);
+                  callRow.addView(delBtn, l3);
+
+                  root.addView(callRow, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                  root.addView(spacer(0.25f));
+
+                  // divider + tab bar
+                  View line = new View(this);
+                  line.setBackgroundColor(night ? Color.parseColor("#2A2A2A") : Color.parseColor("#D9D9D9"));
+                  root.addView(line, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
+
+                  LinearLayout bar = new LinearLayout(this);
+                  bar.setOrientation(LinearLayout.HORIZONTAL);
+                  bar.setBackgroundColor(BAR);
+                  String[] names = {"Favorites", "Recents", "Contacts", "Keypad", "Voicemail"};
+                  for (int i = 0; i < 5; i++) {
+                      final int idx = i;
+                      TabView t = new TabView(this, i, names[i], i == 3);
+                      t.setOnClickListener(v -> onTab(idx));
+                      bar.addView(t, new LinearLayout.LayoutParams(0, dp(56), 1f));
+                  }
+                  root.addView(bar, new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+                  setContentView(root);
+
+                  Uri data = getIntent() != null ? getIntent().getData() : null;
+                  if (data != null && "tel".equals(data.getScheme())) {
+                      number.append(Uri.decode(data.getSchemeSpecificPart()));
+                  }
+                  update();
+              }
+
+              private View spacer(float weight) {
+                  View v = new View(this);
+                  v.setLayoutParams(new LinearLayout.LayoutParams(
+                          ViewGroup.LayoutParams.MATCH_PARENT, 0, weight));
+                  return v;
+              }
+
+              private void update() {
+                  numberView.setText(number.toString());
+                  int len = number.length();
+                  numberView.setTextSize(TypedValue.COMPLEX_UNIT_SP, len > 15 ? 22 : len > 11 ? 28 : 36);
+                  int vis = len > 0 ? View.VISIBLE : View.INVISIBLE;
+                  addView.setVisibility(vis);
+                  delBtn.setVisibility(vis);
+              }
+
+              private void dial() {
+                  if (number.length() == 0) return;
+                  try {
+                      startActivity(new Intent(Intent.ACTION_DIAL,
+                              Uri.parse("tel:" + Uri.encode(number.toString()))));
+                  } catch (Exception e) {
+                      Toast.makeText(this, "Impossibile chiamare", Toast.LENGTH_SHORT).show();
+                  }
+              }
+
+              private void addContact() {
+                  try {
+                      Intent i = new Intent(Intent.ACTION_INSERT_OR_EDIT);
+                      i.setType(ContactsContract.Contacts.CONTENT_ITEM_TYPE);
+                      i.putExtra(ContactsContract.Intents.Insert.PHONE, number.toString());
+                      startActivity(i);
+                  } catch (Exception e) {
+                      Toast.makeText(this, "Nessuna app Contatti", Toast.LENGTH_SHORT).show();
+                  }
+              }
+
+              private void onTab(int idx) {
+                  try {
+                      switch (idx) {
+                          case 0:
+                          case 2:
+                              startActivity(new Intent(Intent.ACTION_VIEW, ContactsContract.Contacts.CONTENT_URI));
+                              break;
+                          case 1:
+                              Intent i = new Intent(Intent.ACTION_VIEW);
+                              i.setType(CallLog.Calls.CONTENT_TYPE);
+                              startActivity(i);
+                              break;
+                          case 4:
+                              startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("voicemail:")));
+                              break;
+                          default:
+                              break;
+                      }
+                  } catch (Exception e) {
+                      Toast.makeText(this, "Non disponibile su questo telefono", Toast.LENGTH_SHORT).show();
+                  }
+              }
+
+              // ---------- Tasto tondo stile iOS ----------
+              class KeyView extends View {
+                  final String digit, letters;
+                  final Paint circle = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  final Paint dp1 = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  final Paint lp = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+                  KeyView(Activity a, String digit, String letters, int size) {
+                      super(a);
+                      this.digit = digit;
+                      this.letters = letters;
+                      setClickable(true);
+                      dp1.setColor(TEXT);
+                      dp1.setTextAlign(Paint.Align.CENTER);
+                      dp1.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+                      dp1.setTextSize(size * 0.45f);
+                      lp.setColor(TEXT);
+                      lp.setTextAlign(Paint.Align.CENTER);
+                      lp.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+                      lp.setTextSize(size * 0.13f);
+                      lp.setLetterSpacing(0.2f);
+                  }
+
+                  @Override
+                  protected void drawableStateChanged() {
+                      super.drawableStateChanged();
+                      invalidate();
+                  }
+
+                  @Override
+                  protected void onDraw(Canvas c) {
+                      float cx = getWidth() / 2f, cy = getHeight() / 2f;
+                      circle.setColor(isPressed() ? KEY_PRESSED : KEY);
+                      c.drawCircle(cx, cy, getWidth() / 2f, circle);
+                      boolean hasL = !letters.isEmpty();
+                      float dy = hasL ? -getHeight() * 0.06f : getHeight() * 0.05f;
+                      if (digit.equals("*")) dy += getHeight() * 0.08f;
+                      float base = cy + dy + dp1.getTextSize() * 0.35f;
+                      c.drawText(digit, cx, base, dp1);
+                      if (hasL) {
+                          c.drawText(letters, cx, cy + getHeight() * 0.30f, lp);
+                      }
+                  }
+              }
+
+              // ---------- Tab bar ----------
+              class TabView extends View {
+                  final int type;
+                  final String label;
+                  final boolean selected;
+                  final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  final Paint t = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+                  TabView(Activity a, int type, String label, boolean selected) {
+                      super(a);
+                      this.type = type;
+                      this.label = label;
+                      this.selected = selected;
+                      setClickable(true);
+                      t.setTextAlign(Paint.Align.CENTER);
+                      t.setTextSize(dp(10));
+                      t.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+                  }
+
+                  @Override
+                  protected void onDraw(Canvas c) {
+                      int col = selected ? BLUE : GRAY;
+                      p.setColor(col);
+                      t.setColor(col);
+                      float cx = getWidth() / 2f;
+                      float cy = dp(22);
+                      p.setStyle(Paint.Style.FILL);
+                      switch (type) {
+                          case 0: { // star
+                              Path s = new Path();
+                              float R = dp(12), r = dp(5);
+                              for (int i = 0; i < 10; i++) {
+                                  double a = -Math.PI / 2 + i * Math.PI / 5;
+                                  float rr = (i % 2 == 0) ? R : r;
+                                  float x = cx + (float) Math.cos(a) * rr;
+                                  float y = cy + (float) Math.sin(a) * rr;
+                                  if (i == 0) s.moveTo(x, y); else s.lineTo(x, y);
+                              }
+                              s.close();
+                              c.drawPath(s, p);
+                              break;
+                          }
+                          case 1: { // clock
+                              c.drawCircle(cx, cy, dp(11), p);
+                              Paint h = new Paint(Paint.ANTI_ALIAS_FLAG);
+                              h.setColor(BAR);
+                              h.setStrokeWidth(dp(2));
+                              h.setStrokeCap(Paint.Cap.ROUND);
+                              c.drawLine(cx, cy, cx, cy - dp(6), h);
+                              c.drawLine(cx, cy, cx + dp(5), cy, h);
+                              break;
+                          }
+                          case 2: { // contact
+                              c.drawCircle(cx, cy - dp(5), dp(5), p);
+                              c.drawArc(new RectF(cx - dp(9), cy + dp(1), cx + dp(9), cy + dp(19)),
+                                      180, 180, true, p);
+                              break;
+                          }
+                          case 3: { // keypad dots
+                              for (int i = -1; i <= 1; i++)
+                                  for (int j = -1; j <= 1; j++)
+                                      c.drawCircle(cx + j * dp(7), cy + i * dp(7), dp(2.3f), p);
+                              break;
+                          }
+                          case 4: { // voicemail
+                              p.setStyle(Paint.Style.STROKE);
+                              p.setStrokeWidth(dp(2));
+                              p.setStrokeCap(Paint.Cap.ROUND);
+                              c.drawCircle(cx - dp(6.5f), cy, dp(5), p);
+                              c.drawCircle(cx + dp(6.5f), cy, dp(5), p);
+                              c.drawLine(cx - dp(6.5f), cy + dp(5), cx + dp(6.5f), cy + dp(5), p);
+                              break;
+                          }
+                      }
+                      c.drawText(label, cx, dp(48), t);
+                  }
+              }
+          }
+          EOF_FILE
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-dialer-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
